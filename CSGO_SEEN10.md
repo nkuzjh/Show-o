@@ -255,7 +255,52 @@ bash scripts/run_csgo_seen10.sh eval --experiment csgo_seen10_exp32gen_aligned -
 
 runner对aligned默认选择late，legacy仍默认best。无需OmniGen2那样的convert步骤，直接加载当前policy的LoRA/full权重。若仅运行一个测试集，可指定 `--task discrete` 或 `--task continuous`；设备和batch拆分仍可覆盖，默认行为不变。
 
-### 5.2 保留 aligned_v1
+### 5.2 已存 step 12000：两任务全量推理与评测（2026-11-14）
+
+本机已有 `aligned_v2_final` 的 `step_012000` checkpoint；这是训练中途保存点，**不是**最终 `late`/step19500，也不选 `best`。下面命令由用户手动执行，使用canonical `show-o2/configs/csgo_seen10_exp32gen_aligned.yaml`：离散集20,000张、连续集12,800帧（200 clips × 64帧）全部生成并按共享评测器计算 equal-map macro 分数。保留原生432生成后保存448、Euler 50时间点/49 NFE、shift3、CFG0、推理batch16、VAE batch1、训练seed42和推理seed42；不改变训练预算。示例使用GPU 0，可按机器情况修改 `CUDA_VISIBLE_DEVICES`；本机共享评测器的指定Python环境使用CPU计算指标，该变量只控制推理GPU。
+
+```bash
+(
+  set -euo pipefail
+  cd /home/jiahao/task/Show-o
+  export CUDA_VISIBLE_DEVICES=0
+  export DATA_ROOT=/home/jiahao/task/UniLIP/data/csgo_benchmark_v2
+  export SHARED_EVAL_DIR=/home/jiahao/task/csgo_benchmark_v2_eval_general
+  export EVAL_PYTHON=/home/jiahao/task/csgo_benchmark_v2_eval_general/.venv/bin/python
+  CKPT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42/checkpoints/step_012000
+  RUN_ROOT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42_step12000_infer_bs64
+
+  bash scripts/run_csgo_seen10.sh infer \
+    --experiment csgo_seen10_exp32gen_aligned --finetuning-policy aligned_v2_final \
+    --seed 42 --inference-seed 42 --batch-size 64 --task all \
+    --checkpoint "$CKPT" --output-root "$RUN_ROOT"
+
+  bash scripts/run_csgo_seen10.sh eval \
+    --experiment csgo_seen10_exp32gen_aligned --finetuning-policy aligned_v2_final \
+    --seed 42 --inference-seed 42 --batch-size 64 --task all \
+    --checkpoint "$CKPT" --output-root "$RUN_ROOT"
+
+  "$EVAL_PYTHON" - "$RUN_ROOT" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+run_root = Path(sys.argv[1])
+for task in ("discrete", "continuous"):
+    summary = run_root / "evaluations" / "step_012000" / task / "summary_equal_map.json"
+    result = json.loads(summary.read_text())
+    print(f"{task}: {summary}")
+    print(json.dumps({key: result[key] for key in ("coverage_complete", "metrics_macro_map")},
+                     ensure_ascii=False, indent=2, sort_keys=True))
+PY
+)
+```
+
+预测图像分别位于 `$RUN_ROOT/predictions/step_012000/{discrete,continuous}/gen_imgs`，评测汇总分别位于 `$RUN_ROOT/evaluations/step_012000/{discrete,continuous}/summary_equal_map.json`。该独立run根不会覆盖原 `seed_42` 的step19500结果；不得把checkpoint写成相对路径，否则推理入口会从新run根解析它。未加 `--limit` 或 `--smoke`，两项都是全量正式口径。推理中断后可用同一命令重跑，已有完整JPEG会跳过并补齐缺图；共享评测器拒绝覆盖非空结果目录。若需重评已有完整图片，直接调用共享评测入口，保持 `--pred-root` 指向现有图片，仅将 `--output` 换为未使用的评测目录。
+
+本节只确认checkpoint与命令，尚未执行两任务推理或评测，分数以执行后的JSON为准。第8节保留其标明日期的历史快照。
+
+### 5.3 保留 aligned_v1
 
 所有对应命令增加 `--finetuning-policy aligned_v1`；train、resume、infer、eval必须始终选择同一个版本。例如：
 
@@ -268,7 +313,7 @@ bash scripts/run_csgo_seen10.sh eval --experiment csgo_seen10_exp32gen_aligned -
 
 这些是保留旧实验的操作入口，不是最终方案的推荐新训练命令。
 
-### 5.3 legacy：原命令继续有效
+### 5.4 legacy：原命令继续有效
 
 历史seed0已训练结束且存在未完成预测，下面是复现/恢复入口，不要直接对已完成run重启训练，也不要把它作为aligned结果：
 
@@ -282,6 +327,101 @@ bash scripts/run_csgo_seen10.sh eval
 不传experiment继续使用numeric-FiLM、seed0和旧目录；推理默认batch16，`--batch-size 8`等覆盖仍兼容。legacy的best/late不分预测根，不可混用两个checkpoint续写同一预测目录。
 
 直接Python入口仍为 `show-o2/train_seen10.py` 与 `show-o2/infer_seen10.py`。日常只需使用以上runner命令，不需要手动激活venv或维护第二份直接Python命令。旧初始化入口默认local以及原有检查参数继续兼容，但不作为日常操作步骤。
+
+### 5.5 已存 step 8000：discrete 与 continuous 独立推理和评测（2026-11-17）
+
+已核对本机 `aligned_v2_final` 的 `step_008000` checkpoint，元数据为 `global_step=8000`、训练seed42。以下四段命令分别手动执行，每段均包含自己的环境和路径设置；每个任务完成全量推理后，再执行对应评测。两任务分别使用独立的step8000输出根目录，不写入step12000或step19500结果目录。
+
+沿用当前step12000命令的执行batch64，训练seed42、推理seed42、GPU 0；使用canonical `show-o2/configs/csgo_seen10_exp32gen_aligned.yaml`，保持原生432生成后保存448、Euler 50时间点/49 NFE、shift3、CFG0和VAE batch1。discrete全量20,000张，continuous全量12,800帧（200 clips × 64帧），评测采用共享评测器的equal-map macro口径。未加 `--limit` 或 `--smoke`；checkpoint显式指定为绝对路径的 `step_008000`，不使用 `best` 或 `late` 别名。
+
+#### 5.5.1 discrete 全量推理
+
+```bash
+(
+  set -euo pipefail
+  cd /home/jiahao/task/Show-o
+  export CUDA_VISIBLE_DEVICES=0
+  export DATA_ROOT=/home/jiahao/task/UniLIP/data/csgo_benchmark_v2
+  CKPT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42/checkpoints/step_008000
+  RUN_ROOT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42_step8000_discrete_bs64
+
+  bash scripts/run_csgo_seen10.sh infer \
+    --experiment csgo_seen10_exp32gen_aligned --finetuning-policy aligned_v2_final \
+    --seed 42 --inference-seed 42 --batch-size 64 --task discrete \
+    --checkpoint "$CKPT" --output-root "$RUN_ROOT"
+)
+```
+
+#### 5.5.2 discrete 单独评测
+
+读取上一段的discrete图片；推理结束并打印 `discrete: output=... inference_manifest=...` 完成行后执行。
+
+```bash
+(
+  set -euo pipefail
+  cd /home/jiahao/task/Show-o
+  export CUDA_VISIBLE_DEVICES=0
+  export DATA_ROOT=/home/jiahao/task/UniLIP/data/csgo_benchmark_v2
+  export SHARED_EVAL_DIR=/home/jiahao/task/csgo_benchmark_v2_eval_general
+  export EVAL_PYTHON="$SHARED_EVAL_DIR/.venv/bin/python"
+  CKPT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42/checkpoints/step_008000
+  RUN_ROOT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42_step8000_discrete_bs64
+
+  bash scripts/run_csgo_seen10.sh eval \
+    --experiment csgo_seen10_exp32gen_aligned --finetuning-policy aligned_v2_final \
+    --seed 42 --inference-seed 42 --batch-size 64 --task discrete \
+    --checkpoint "$CKPT" --output-root "$RUN_ROOT"
+)
+```
+
+#### 5.5.3 continuous 全量推理
+
+```bash
+(
+  set -euo pipefail
+  cd /home/jiahao/task/Show-o
+  export CUDA_VISIBLE_DEVICES=0
+  export DATA_ROOT=/home/jiahao/task/UniLIP/data/csgo_benchmark_v2
+  CKPT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42/checkpoints/step_008000
+  RUN_ROOT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42_step8000_continuous_bs64
+
+  bash scripts/run_csgo_seen10.sh infer \
+    --experiment csgo_seen10_exp32gen_aligned --finetuning-policy aligned_v2_final \
+    --seed 42 --inference-seed 42 --batch-size 64 --task continuous \
+    --checkpoint "$CKPT" --output-root "$RUN_ROOT"
+)
+```
+
+#### 5.5.4 continuous 单独评测
+
+读取上一段的continuous图片；推理结束并打印 `continuous: output=... inference_manifest=...` 完成行后执行。
+
+```bash
+(
+  set -euo pipefail
+  cd /home/jiahao/task/Show-o
+  export CUDA_VISIBLE_DEVICES=0
+  export DATA_ROOT=/home/jiahao/task/UniLIP/data/csgo_benchmark_v2
+  export SHARED_EVAL_DIR=/home/jiahao/task/csgo_benchmark_v2_eval_general
+  export EVAL_PYTHON="$SHARED_EVAL_DIR/.venv/bin/python"
+  CKPT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42/checkpoints/step_008000
+  RUN_ROOT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42_step8000_continuous_bs64
+
+  bash scripts/run_csgo_seen10.sh eval \
+    --experiment csgo_seen10_exp32gen_aligned --finetuning-policy aligned_v2_final \
+    --seed 42 --inference-seed 42 --batch-size 64 --task continuous \
+    --checkpoint "$CKPT" --output-root "$RUN_ROOT"
+)
+```
+
+各任务在自己的 `$RUN_ROOT` 下保存图片和评测结果：
+
+| 任务 | 图片目录 | 评测汇总 |
+| --- | --- | --- |
+| discrete | `$RUN_ROOT/predictions/step_008000/discrete/gen_imgs` | `$RUN_ROOT/evaluations/step_008000/discrete/summary_equal_map.json` |
+| continuous | `$RUN_ROOT/predictions/step_008000/continuous/gen_imgs` | `$RUN_ROOT/evaluations/step_008000/continuous/summary_equal_map.json` |
+
+两任务可以在不同终端手动执行；同用GPU 0时共享算力。推理中断后，保持原checkpoint、seed、配置和对应输出根目录，重跑同一条infer命令即可保留已有有效JPEG并补齐缺图，不需要 `--resume`。共享评测器拒绝覆盖非空评测目录；重评已有图片时，直接调用共享评测入口，保持 `--pred-root` 不变，仅将 `--output` 换为未使用的评测目录。本次只写入并核对命令，未启动step8000推理或评测。
 
 ## 6. 推理加速、输出隔离与共享评测
 
