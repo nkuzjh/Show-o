@@ -334,27 +334,7 @@ bash scripts/run_csgo_seen10.sh eval
 
 沿用当前step12000命令的执行batch64，训练seed42、推理seed42、GPU 0；使用canonical `show-o2/configs/csgo_seen10_exp32gen_aligned.yaml`，保持原生432生成后保存448、Euler 50时间点/49 NFE、shift3、CFG0和VAE batch1。discrete全量20,000张，continuous全量12,800帧（200 clips × 64帧），评测采用共享评测器的equal-map macro口径。未加 `--limit` 或 `--smoke`；checkpoint显式指定为绝对路径的 `step_008000`，不使用 `best` 或 `late` 别名。
 
-#### 5.5.1 discrete 全量推理
-
-```bash
-(
-  set -euo pipefail
-  cd /home/jiahao/task/Show-o
-  export CUDA_VISIBLE_DEVICES=0
-  export DATA_ROOT=/home/jiahao/task/UniLIP/data/csgo_benchmark_v2
-  CKPT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42/checkpoints/step_008000
-  RUN_ROOT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42_step8000_discrete_bs64
-
-  bash scripts/run_csgo_seen10.sh infer \
-    --experiment csgo_seen10_exp32gen_aligned --finetuning-policy aligned_v2_final \
-    --seed 42 --inference-seed 42 --batch-size 64 --task discrete \
-    --checkpoint "$CKPT" --output-root "$RUN_ROOT"
-)
-```
-
-#### 5.5.2 discrete 单独评测
-
-读取上一段的discrete图片；推理结束并打印 `discrete: output=... inference_manifest=...` 完成行后执行。
+#### 5.5.1 discrete 全量推理 评测
 
 ```bash
 (
@@ -367,6 +347,11 @@ bash scripts/run_csgo_seen10.sh eval
   CKPT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42/checkpoints/step_008000
   RUN_ROOT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42_step8000_discrete_bs64
 
+  bash scripts/run_csgo_seen10.sh infer \
+    --experiment csgo_seen10_exp32gen_aligned --finetuning-policy aligned_v2_final \
+    --seed 42 --inference-seed 42 --batch-size 64 --task discrete \
+    --checkpoint "$CKPT" --output-root "$RUN_ROOT"
+
   bash scripts/run_csgo_seen10.sh eval \
     --experiment csgo_seen10_exp32gen_aligned --finetuning-policy aligned_v2_final \
     --seed 42 --inference-seed 42 --batch-size 64 --task discrete \
@@ -374,27 +359,7 @@ bash scripts/run_csgo_seen10.sh eval
 )
 ```
 
-#### 5.5.3 continuous 全量推理
-
-```bash
-(
-  set -euo pipefail
-  cd /home/jiahao/task/Show-o
-  export CUDA_VISIBLE_DEVICES=0
-  export DATA_ROOT=/home/jiahao/task/UniLIP/data/csgo_benchmark_v2
-  CKPT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42/checkpoints/step_008000
-  RUN_ROOT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42_step8000_continuous_bs64
-
-  bash scripts/run_csgo_seen10.sh infer \
-    --experiment csgo_seen10_exp32gen_aligned --finetuning-policy aligned_v2_final \
-    --seed 42 --inference-seed 42 --batch-size 64 --task continuous \
-    --checkpoint "$CKPT" --output-root "$RUN_ROOT"
-)
-```
-
-#### 5.5.4 continuous 单独评测
-
-读取上一段的continuous图片；推理结束并打印 `continuous: output=... inference_manifest=...` 完成行后执行。
+#### 5.5.2 continuous 全量推理
 
 ```bash
 (
@@ -407,12 +372,18 @@ bash scripts/run_csgo_seen10.sh eval
   CKPT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42/checkpoints/step_008000
   RUN_ROOT=/home/jiahao/task/Show-o/outputs/csgo_benchmark_v2_aligned/csgo_seen10_exp32gen_aligned_v2_final/seed_42_step8000_continuous_bs64
 
+  bash scripts/run_csgo_seen10.sh infer \
+    --experiment csgo_seen10_exp32gen_aligned --finetuning-policy aligned_v2_final \
+    --seed 42 --inference-seed 42 --batch-size 64 --task continuous \
+    --checkpoint "$CKPT" --output-root "$RUN_ROOT"
+
   bash scripts/run_csgo_seen10.sh eval \
     --experiment csgo_seen10_exp32gen_aligned --finetuning-policy aligned_v2_final \
     --seed 42 --inference-seed 42 --batch-size 64 --task continuous \
     --checkpoint "$CKPT" --output-root "$RUN_ROOT"
 )
 ```
+
 
 各任务在自己的 `$RUN_ROOT` 下保存图片和评测结果：
 
